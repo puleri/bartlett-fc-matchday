@@ -1,0 +1,9 @@
+<svg width="160" height="160" viewBox="0 0 160 160" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="160" height="160" rx="24" fill="#07090D"/>
+  <path d="M80 18L129 40V78C129 109 108 133 80 144C52 133 31 109 31 78V40L80 18Z" fill="#0758D8"/>
+  <path d="M80 30L117 47V78C117 101 103 120 80 131C57 120 43 101 43 78V47L80 30Z" stroke="white" stroke-width="6"/>
+  <path d="M53 78H107" stroke="white" stroke-width="7" stroke-linecap="square"/>
+  <path d="M80 44V118" stroke="white" stroke-width="7" stroke-linecap="square"/>
+  <path d="M60 101C66 108 73 112 80 112C87 112 94 108 100 101" stroke="white" stroke-width="6" stroke-linecap="square"/>
+  <text x="80" y="74" text-anchor="middle" fill="white" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="900" letter-spacing="1">BFC</text>
+</svg>
