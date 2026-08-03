@@ -2,8 +2,8 @@ import type { Match } from "@/lib/mock-data";
 import {
   RATS_BARTLETT_TEAM_NAME,
   RATS_FETCH_TIMEOUT_MS,
-  RATS_SEASON,
 } from "@/lib/rats-standings";
+import { getNextRatsSeason, parseRatsSeason, type RatsSeason } from "@/lib/rats-season";
 
 export const RATS_BARTLETT_SCHEDULE_KEY = `${RATS_BARTLETT_TEAM_NAME}| Thursday - 3`;
 export const RATS_SCHEDULE_ENDPOINT = "https://service.rats.team.op-dev.io/get-schedule";
@@ -58,7 +58,10 @@ const SCHEDULE_COLUMNS = {
   notes: 13,
 } as const;
 
-export async function fetchBartlettSchedule(): Promise<BartlettScheduleEvent[]> {
+export async function fetchBartlettSchedule(
+  season: string,
+  scheduleKey = RATS_BARTLETT_SCHEDULE_KEY,
+): Promise<BartlettScheduleEvent[]> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), RATS_FETCH_TIMEOUT_MS);
 
@@ -74,8 +77,8 @@ export async function fetchBartlettSchedule(): Promise<BartlettScheduleEvent[]> 
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        season: RATS_SEASON,
-        key: RATS_BARTLETT_SCHEDULE_KEY,
+        season,
+        key: scheduleKey,
       }),
     });
   } catch (error) {
@@ -102,38 +105,48 @@ export async function fetchBartlettSchedule(): Promise<BartlettScheduleEvent[]> 
 }
 
 export function normalizeBartlettSchedule(rows: unknown[]): BartlettScheduleEvent[] {
-  return rows
+  const events = rows
     .slice(1)
-    .filter((row): row is string[] => Array.isArray(row))
+    .filter((row): row is unknown[] => Array.isArray(row))
     .map((row, index) => normalizeScheduleRow(row, index))
     .filter((event): event is BartlettScheduleEvent => Boolean(event))
     .sort((a, b) => getScheduleTimestamp(a) - getScheduleTimestamp(b));
+
+  return Array.from(new Map(events.map((event) => [getScheduleIdentity(event), event])).values());
 }
 
 export function getUpcomingSchedule(
   events: BartlettScheduleEvent[],
+  season: RatsSeason,
   now = new Date(),
 ): UpcomingSchedule {
   const today = startOfLocalDay(now).getTime();
-  const upcoming = events.filter((event) => getScheduleDate(event).getTime() >= today);
+  const upcoming = events.filter((event) => {
+    const eventTime = getScheduleDate(event)?.getTime();
+
+    return typeof eventTime === "number" && Number.isFinite(eventTime) && eventTime >= today;
+  });
   const currentEvent = upcoming[0] ?? null;
   const nextEvent = upcoming[1] ?? null;
 
   return {
     currentEvent,
     nextEvent,
-    currentMatch: currentEvent ? scheduleEventToMatch(currentEvent, nextEvent) : seasonCompleteMatch(),
-    nextMatch: nextEvent ? scheduleEventToMatch(nextEvent, null) : null,
+    currentMatch: currentEvent
+      ? scheduleEventToMatch(currentEvent, nextEvent, season)
+      : createBetweenSeasonsMatch(season),
+    nextMatch: nextEvent ? scheduleEventToMatch(nextEvent, null, season) : null,
   };
 }
 
 export function createRatsScheduleCache(
   events: BartlettScheduleEvent[],
+  season: RatsSeason,
   fetchedAt = Date.now(),
 ): RatsScheduleCache {
   return {
     version: 1,
-    season: RATS_SEASON,
+    season: season.slug,
     team: RATS_BARTLETT_TEAM_NAME,
     fetchedAt,
     sourceUrl: RATS_SCHEDULE_ENDPOINT,
@@ -151,10 +164,10 @@ export function parseRatsScheduleCache(value: string | null): RatsScheduleCache 
 
     if (
       parsed.version !== 1 ||
-      parsed.season !== RATS_SEASON ||
+      !parseRatsSeason(parsed.season) ||
       parsed.team !== RATS_BARTLETT_TEAM_NAME ||
       parsed.sourceUrl !== RATS_SCHEDULE_ENDPOINT ||
-      typeof parsed.fetchedAt !== "number" ||
+      !isFiniteNumber(parsed.fetchedAt) ||
       !Array.isArray(parsed.events) ||
       !parsed.events.every(isBartlettScheduleEvent)
     ) {
@@ -168,25 +181,89 @@ export function parseRatsScheduleCache(value: string | null): RatsScheduleCache 
 }
 
 export function isRatsScheduleCacheFresh(cache: RatsScheduleCache, now = Date.now()) {
-  return now - cache.fetchedAt < RATS_SCHEDULE_CACHE_TTL_MS;
+  return (
+    Number.isFinite(now) &&
+    Number.isFinite(cache.fetchedAt) &&
+    now >= cache.fetchedAt &&
+    now - cache.fetchedAt < RATS_SCHEDULE_CACHE_TTL_MS
+  );
 }
 
 export function isScheduleEventPast(event: BartlettScheduleEvent, now = new Date()) {
-  return getScheduleDate(event).getTime() < startOfLocalDay(now).getTime();
+  const eventDate = getScheduleDate(event);
+
+  return eventDate ? eventDate.getTime() < startOfLocalDay(now).getTime() : false;
 }
 
-function normalizeScheduleRow(row: string[], index: number): BartlettScheduleEvent | null {
-  const type = row[SCHEDULE_COLUMNS.eventType]?.toLowerCase();
-  const date = row[SCHEDULE_COLUMNS.startDate] ?? "";
+export function getNextScheduleTimestamp(
+  events: BartlettScheduleEvent[],
+  now = new Date(),
+): number | null {
+  const today = startOfLocalDay(now).getTime();
+  const timestamps = events
+    .map(getScheduleTimestamp)
+    .filter((timestamp) => Number.isFinite(timestamp) && timestamp >= today);
 
-  if ((type !== "game" && type !== "bye") || !date) {
+  return timestamps.length > 0 ? Math.min(...timestamps) : null;
+}
+
+export function createScheduleUnavailableMatch(season: RatsSeason): Match {
+  return {
+    status: "unavailable",
+    eyebrow: "Matchday Update",
+    headline: "Schedule temporarily unavailable",
+    opponent: "Schedule unavailable",
+    dateTime: "Check back shortly",
+    location: "Details pending",
+    homeAway: "Update",
+    kickoffWindow: "Not yet confirmed",
+    note: `We could not verify the ${season.label} schedule. The matchday hub will retry automatically, and cached fixtures will appear whenever they are available.`,
+    formLine: "Stand By",
+  };
+}
+
+export function createScheduleLoadingMatch(season: RatsSeason): Match {
+  return {
+    status: "loading",
+    eyebrow: "Matchday Hub",
+    headline: "Checking the latest fixtures",
+    opponent: "Loading schedule",
+    dateTime: season.label,
+    location: "Confirming match details",
+    homeAway: "Update",
+    kickoffWindow: "One moment",
+    note: "We are syncing Bartlett FC's schedule and will show the next match as soon as it is verified.",
+    formLine: "Syncing",
+  };
+}
+
+export function createAwaitingScheduleMatch(season: RatsSeason): Match {
+  return {
+    status: "between-seasons",
+    eyebrow: "Between Seasons",
+    headline: `${season.label} fixtures are coming soon`,
+    opponent: "Awaiting schedule",
+    dateTime: "Dates not yet posted",
+    location: "Fixtures pending",
+    homeAway: "Break",
+    kickoffWindow: "Schedule not yet posted",
+    note: `RATS has not published Bartlett FC's ${season.label} schedule yet. This page checks automatically, so the next fixture will appear here as soon as it is released.`,
+    formLine: "Ready for More",
+  };
+}
+
+function normalizeScheduleRow(row: unknown[], index: number): BartlettScheduleEvent | null {
+  const type = cleanText(row[SCHEDULE_COLUMNS.eventType]).toLowerCase();
+  const date = cleanText(row[SCHEDULE_COLUMNS.startDate]);
+
+  if ((type !== "game" && type !== "bye") || !getScheduleDate({ date })) {
     return null;
   }
 
-  const time = row[SCHEDULE_COLUMNS.startTime] ?? "";
-  const homeAway = normalizeHomeAway(row[SCHEDULE_COLUMNS.homeAway] ?? "");
-  const opponent = row[SCHEDULE_COLUMNS.opponent] ?? "";
-  const location = row[SCHEDULE_COLUMNS.location] ?? "";
+  const time = normalizeTime(cleanText(row[SCHEDULE_COLUMNS.startTime]));
+  const homeAway = normalizeHomeAway(cleanText(row[SCHEDULE_COLUMNS.homeAway]));
+  const opponent = cleanText(row[SCHEDULE_COLUMNS.opponent]);
+  const location = cleanText(row[SCHEDULE_COLUMNS.location]);
   const dateTimeLabel = formatScheduleDateTime(date, time);
 
   return {
@@ -194,13 +271,13 @@ function normalizeScheduleRow(row: string[], index: number): BartlettScheduleEve
     type,
     date,
     time,
-    timezone: row[SCHEDULE_COLUMNS.timezone] || "US/Pacific",
+    timezone: cleanText(row[SCHEDULE_COLUMNS.timezone]) || "US/Pacific",
     homeAway,
     opponent,
     location,
-    shirtColor: row[SCHEDULE_COLUMNS.shirtColor] ?? "",
-    opponentShirtColor: row[SCHEDULE_COLUMNS.opponentShirtColor] ?? "",
-    notes: row[SCHEDULE_COLUMNS.notes] ?? "",
+    shirtColor: cleanText(row[SCHEDULE_COLUMNS.shirtColor]),
+    opponentShirtColor: cleanText(row[SCHEDULE_COLUMNS.opponentShirtColor]),
+    notes: cleanText(row[SCHEDULE_COLUMNS.notes]),
     dateTimeLabel,
     kickoffLabel: type === "bye" ? "No kickoff" : formatKickoff(time),
   };
@@ -209,6 +286,7 @@ function normalizeScheduleRow(row: string[], index: number): BartlettScheduleEve
 function scheduleEventToMatch(
   event: BartlettScheduleEvent,
   nextEvent: BartlettScheduleEvent | null,
+  season: RatsSeason,
 ): Match {
   if (event.type === "bye") {
     return {
@@ -222,13 +300,16 @@ function scheduleEventToMatch(
       kickoffWindow: "Rest week",
       note: nextEvent
         ? `Bartlett FC is off this week. The next scheduled fixture is ${formatNextEventInline(nextEvent)}.`
-        : "Bartlett FC is off this week with no remaining fixtures listed on the Summer 2026 schedule.",
+        : `Bartlett FC is off this week with no remaining fixtures listed on the ${season.label} schedule.`,
       formLine: "BYE Week",
     };
   }
 
   const opponentLine = event.homeAway === "Away" ? `at ${event.opponent}` : `vs ${event.opponent}`;
-  const kitLine = [event.shirtColor && `Bartlett in ${event.shirtColor}`, event.opponentShirtColor && `${event.opponent} in ${event.opponentShirtColor}`]
+  const kitLine = [
+    event.shirtColor && `Bartlett in ${event.shirtColor}`,
+    event.opponentShirtColor && `${event.opponent} in ${event.opponentShirtColor}`,
+  ]
     .filter(Boolean)
     .join("; ");
 
@@ -249,18 +330,20 @@ function scheduleEventToMatch(
   };
 }
 
-function seasonCompleteMatch(): Match {
+function createBetweenSeasonsMatch(season: RatsSeason): Match {
+  const nextSeason = getNextRatsSeason(season);
+
   return {
-    status: "season-complete",
-    eyebrow: "Season Schedule",
-    headline: "Summer 2026 Schedule Complete",
-    opponent: "Season Complete",
-    dateTime: "No remaining fixtures",
-    location: "Season complete",
-    homeAway: "Season",
-    kickoffWindow: "All fixtures played",
-    note: "There are no upcoming Bartlett FC fixtures left on the current RATS Summer 2026 schedule.",
-    formLine: "Final",
+    status: "between-seasons",
+    eyebrow: "Between Seasons",
+    headline: `${season.label} is in the books`,
+    opponent: "Awaiting schedule",
+    dateTime: `${nextSeason.label} dates coming soon`,
+    location: "Fixtures pending",
+    homeAway: "Break",
+    kickoffWindow: "Schedule not yet posted",
+    note: `The ${season.label} schedule is complete. We are waiting for RATS to publish ${nextSeason.label} fixtures and will update this page automatically when they arrive.`,
+    formLine: "Reset & Reload",
   };
 }
 
@@ -279,11 +362,17 @@ function normalizeHomeAway(value: string): "Home" | "Away" | "" {
 }
 
 function formatScheduleDateTime(date: string, time: string) {
+  const scheduleDate = getScheduleDate({ date });
+
+  if (!scheduleDate) {
+    return "Date TBD";
+  }
+
   const dateLabel = new Intl.DateTimeFormat(undefined, {
     weekday: "long",
     month: "long",
     day: "numeric",
-  }).format(getScheduleDate({ date } as BartlettScheduleEvent));
+  }).format(scheduleDate);
   const timeLabel = formatTime(time);
 
   return timeLabel ? `${dateLabel} - ${timeLabel}` : dateLabel;
@@ -296,26 +385,102 @@ function formatKickoff(time: string) {
 }
 
 function formatTime(time: string) {
-  if (!time || time.startsWith("00:01")) {
+  const normalizedTime = normalizeTime(time);
+
+  if (!normalizedTime || normalizedTime.startsWith("00:01")) {
+    return "";
+  }
+
+  const timeDate = new Date(`2000-01-01T${normalizedTime}`);
+
+  if (!Number.isFinite(timeDate.getTime())) {
     return "";
   }
 
   return new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",
-  }).format(new Date(`2000-01-01T${time}`));
+  }).format(timeDate);
 }
 
 function getScheduleTimestamp(event: BartlettScheduleEvent) {
-  return new Date(`${event.date}T${event.time || "00:00:00"}`).getTime();
+  const date = getScheduleDate(event);
+
+  if (!date) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  const [hours = 0, minutes = 0, seconds = 0] = normalizeTime(event.time)
+    .split(":")
+    .map(Number);
+
+  date.setHours(hours, minutes, seconds, 0);
+
+  return date.getTime();
 }
 
 function getScheduleDate(event: Pick<BartlettScheduleEvent, "date">) {
-  return new Date(`${event.date}T00:00:00`);
+  const match = event.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+
+  if (
+    !Number.isFinite(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return date;
 }
 
 function startOfLocalDay(date: Date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function normalizeTime(value: string) {
+  const match = value.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+
+  if (!match) {
+    return "";
+  }
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3] ?? 0);
+
+  if (hours > 23 || minutes > 59 || seconds > 59) {
+    return "";
+  }
+
+  return [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
+}
+
+function cleanText(value: unknown) {
+  if (typeof value !== "string") {
+    return "";
+  }
+
+  const text = value.trim();
+
+  return /^(nan|null|none|undefined)$/i.test(text) ? "" : text;
+}
+
+function getScheduleIdentity(event: BartlettScheduleEvent) {
+  return [event.type, event.date, event.time, event.opponent, event.homeAway].join("|");
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 function isBartlettScheduleEvent(value: unknown): value is BartlettScheduleEvent {
@@ -329,7 +494,15 @@ function isBartlettScheduleEvent(value: unknown): value is BartlettScheduleEvent
     typeof event.id === "string" &&
     (event.type === "game" || event.type === "bye") &&
     typeof event.date === "string" &&
+    Boolean(getScheduleDate(event)) &&
     typeof event.time === "string" &&
+    typeof event.timezone === "string" &&
+    (event.homeAway === "Home" || event.homeAway === "Away" || event.homeAway === "") &&
+    typeof event.opponent === "string" &&
+    typeof event.location === "string" &&
+    typeof event.shirtColor === "string" &&
+    typeof event.opponentShirtColor === "string" &&
+    typeof event.notes === "string" &&
     typeof event.dateTimeLabel === "string" &&
     typeof event.kickoffLabel === "string"
   );

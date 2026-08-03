@@ -1,6 +1,6 @@
 import type { StandingTeam } from "@/lib/mock-data";
+import { parseRatsSeason, type RatsSeason } from "@/lib/rats-season";
 
-export const RATS_SEASON = "summer-2026";
 export const RATS_DIVISION = "Thursday Koed D-3";
 export const RATS_BARTLETT_TEAM_NAME = "Bartlett Bartlett Bartlett";
 export const RATS_STANDINGS_ENDPOINT = "https://service.rats.team.op-dev.io/get-aggregate";
@@ -11,7 +11,7 @@ export const RATS_STORAGE_KEYS = {
   season: "rats.season",
   division: "rats.division",
   team: "rats.team",
-  standingsCache: "rats.standings.cache.v1",
+  standingsCache: "rats.standings.cache.v2",
 } as const;
 
 export type RatsTeam = {
@@ -19,6 +19,7 @@ export type RatsTeam = {
   day: string;
   gender: string;
   division: string | number;
+  schedule_key?: string;
 };
 
 export type RatsEvent = {
@@ -34,20 +35,26 @@ export type RatsAggregateResponse = {
   teams_last_updated?: string;
 };
 
+export type RatsStandingsQuality = {
+  validScores: number;
+  unavailableScores: number;
+  pendingScores: number;
+  message: string | null;
+};
+
 export type RatsStandingsCache = {
-  version: 1;
+  version: 2;
   season: string;
   division: string;
   fetchedAt: number;
   sourceUrl: string;
   teams: StandingTeam[];
+  dataQualityMessage: string | null;
 };
 
 type WorkingStanding = Omit<StandingTeam, "position" | "played" | "goalDifference">;
 
-export async function fetchRatsAggregate(
-  season = RATS_SEASON,
-): Promise<RatsAggregateResponse> {
+export async function fetchRatsAggregate(season: string): Promise<RatsAggregateResponse> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), RATS_FETCH_TIMEOUT_MS);
 
@@ -78,17 +85,23 @@ export async function fetchRatsAggregate(
     throw new Error(`RATS standings request failed with ${response.status}`);
   }
 
-  const payload = (await response.json()) as Partial<RatsAggregateResponse>;
+  const payload = (await response.json()) as unknown;
 
-  if (!Array.isArray(payload.teams) || !Array.isArray(payload.events)) {
+  if (!payload || typeof payload !== "object") {
+    throw new Error("RATS standings response was not an object.");
+  }
+
+  const candidate = payload as Partial<RatsAggregateResponse>;
+
+  if (!Array.isArray(candidate.teams) || !Array.isArray(candidate.events)) {
     throw new Error("RATS standings response was missing teams or events.");
   }
 
   return {
-    events: payload.events,
-    teams: payload.teams,
-    events_last_updated: payload.events_last_updated,
-    teams_last_updated: payload.teams_last_updated,
+    events: candidate.events.map(normalizeRatsEvent).filter((event): event is RatsEvent => Boolean(event)),
+    teams: candidate.teams.map(normalizeRatsTeam).filter((team): team is RatsTeam => Boolean(team)),
+    events_last_updated: cleanText(candidate.events_last_updated) || undefined,
+    teams_last_updated: cleanText(candidate.teams_last_updated) || undefined,
   };
 }
 
@@ -100,6 +113,10 @@ export function deriveRatsStandings(
     aggregate.teams.filter((team) => getDivisionKey(team) === division).map((team) => team.name),
   );
   const standingsByTeam = new Map<string, WorkingStanding>();
+
+  for (const team of teamsInDivision) {
+    getOrCreateStanding(standingsByTeam, team);
+  }
 
   for (const event of aggregate.events) {
     const homeInDivision = teamsInDivision.has(event.home_team_name);
@@ -162,15 +179,18 @@ export function deriveRatsStandings(
 
 export function createRatsStandingsCache(
   teams: StandingTeam[],
+  season: RatsSeason,
+  dataQualityMessage: string | null,
   fetchedAt = Date.now(),
 ): RatsStandingsCache {
   return {
-    version: 1,
-    season: RATS_SEASON,
+    version: 2,
+    season: season.slug,
     division: RATS_DIVISION,
     fetchedAt,
     sourceUrl: RATS_STANDINGS_ENDPOINT,
     teams,
+    dataQualityMessage,
   };
 }
 
@@ -183,13 +203,14 @@ export function parseRatsStandingsCache(value: string | null): RatsStandingsCach
     const parsed = JSON.parse(value) as Partial<RatsStandingsCache>;
 
     if (
-      parsed.version !== 1 ||
-      parsed.season !== RATS_SEASON ||
+      parsed.version !== 2 ||
+      !parseRatsSeason(parsed.season) ||
       parsed.division !== RATS_DIVISION ||
-      typeof parsed.fetchedAt !== "number" ||
+      !isFiniteNumber(parsed.fetchedAt) ||
       parsed.sourceUrl !== RATS_STANDINGS_ENDPOINT ||
       !Array.isArray(parsed.teams) ||
-      !parsed.teams.every(isStandingTeam)
+      !parsed.teams.every(isStandingTeam) ||
+      (parsed.dataQualityMessage !== null && typeof parsed.dataQualityMessage !== "string")
     ) {
       return null;
     }
@@ -201,28 +222,69 @@ export function parseRatsStandingsCache(value: string | null): RatsStandingsCach
 }
 
 export function isRatsStandingsCacheFresh(cache: RatsStandingsCache, now = Date.now()) {
-  return now - cache.fetchedAt < RATS_CACHE_TTL_MS;
+  return (
+    Number.isFinite(now) &&
+    Number.isFinite(cache.fetchedAt) &&
+    now >= cache.fetchedAt &&
+    now - cache.fetchedAt < RATS_CACHE_TTL_MS
+  );
+}
+
+export function getRatsStandingsQuality(
+  aggregate: RatsAggregateResponse,
+  division = RATS_DIVISION,
+): RatsStandingsQuality {
+  const teamsInDivision = new Set(
+    aggregate.teams.filter((team) => getDivisionKey(team) === division).map((team) => team.name),
+  );
+  let validScores = 0;
+  let unavailableScores = 0;
+  let pendingScores = 0;
+
+  for (const event of aggregate.events) {
+    if (!teamsInDivision.has(event.home_team_name) && !teamsInDivision.has(event.away_team_name)) {
+      continue;
+    }
+
+    if (!event.score) {
+      pendingScores += 1;
+    } else if (parseScore(event.score)) {
+      validScores += 1;
+    } else {
+      unavailableScores += 1;
+    }
+  }
+
+  return {
+    validScores,
+    unavailableScores,
+    pendingScores,
+    message:
+      unavailableScores > 0
+        ? `${unavailableScores} ${unavailableScores === 1 ? "result is" : "results are"} temporarily unavailable from the league source. Those matches are excluded until valid scores are posted.`
+        : null,
+  };
 }
 
 function getDivisionKey(team: RatsTeam) {
   return `${team.day} ${team.gender} D-${team.division}`;
 }
 
-function parseScore(score: string | null) {
-  if (!score) {
+export function parseScore(score: unknown) {
+  if (typeof score !== "string") {
     return null;
   }
 
-  const match = score.match(/^(\d+)-(\d+)$/);
+  const match = score.trim().match(/^(\d+)-(\d+)$/);
 
   if (!match) {
     return null;
   }
 
-  return {
-    home: Number(match[1]),
-    away: Number(match[2]),
-  };
+  const home = Number(match[1]);
+  const away = Number(match[2]);
+
+  return Number.isSafeInteger(home) && Number.isSafeInteger(away) ? { home, away } : null;
 }
 
 function getOrCreateStanding(standingsByTeam: Map<string, WorkingStanding>, team: string) {
@@ -255,15 +317,77 @@ function isStandingTeam(value: unknown): value is StandingTeam {
   const team = value as StandingTeam;
 
   return (
-    typeof team.position === "number" &&
+    isFiniteNumber(team.position) &&
     typeof team.team === "string" &&
-    typeof team.played === "number" &&
-    typeof team.wins === "number" &&
-    typeof team.draws === "number" &&
-    typeof team.losses === "number" &&
-    typeof team.goalsFor === "number" &&
-    typeof team.goalsAgainst === "number" &&
-    typeof team.goalDifference === "number" &&
-    typeof team.points === "number"
+    team.team.trim().length > 0 &&
+    isFiniteNumber(team.played) &&
+    isFiniteNumber(team.wins) &&
+    isFiniteNumber(team.draws) &&
+    isFiniteNumber(team.losses) &&
+    isFiniteNumber(team.goalsFor) &&
+    isFiniteNumber(team.goalsAgainst) &&
+    isFiniteNumber(team.goalDifference) &&
+    isFiniteNumber(team.points)
   );
+}
+
+function normalizeRatsTeam(value: unknown): RatsTeam | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const team = value as Partial<RatsTeam>;
+  const name = cleanText(team.name);
+  const day = cleanText(team.day);
+  const gender = cleanText(team.gender);
+  const division =
+    typeof team.division === "number" && Number.isFinite(team.division)
+      ? team.division
+      : cleanText(team.division);
+
+  if (!name || !day || !gender || division === "") {
+    return null;
+  }
+
+  return {
+    name,
+    day,
+    gender,
+    division,
+    schedule_key: cleanText(team.schedule_key) || undefined,
+  };
+}
+
+function normalizeRatsEvent(value: unknown): RatsEvent | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const event = value as Partial<RatsEvent>;
+  const homeTeam = cleanText(event.home_team_name);
+  const awayTeam = cleanText(event.away_team_name);
+
+  if (!homeTeam || !awayTeam) {
+    return null;
+  }
+
+  return {
+    home_team_name: homeTeam,
+    away_team_name: awayTeam,
+    score: typeof event.score === "string" ? event.score.trim() || null : null,
+  };
+}
+
+function cleanText(value: unknown) {
+  if (typeof value !== "string") {
+    return "";
+  }
+
+  const text = value.trim();
+
+  return /^(nan|null|none|undefined)$/i.test(text) ? "" : text;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }

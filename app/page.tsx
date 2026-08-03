@@ -1,66 +1,55 @@
 import { RatsScheduleLoader } from "@/components/rats-schedule-loader";
 import { RatsStandingsLoader } from "@/components/rats-standings-loader";
-import { SectionCard } from "@/components/section-card";
-import {
-  currentMatch,
-  nextMatch,
-  standings,
-  teamNotes,
-  teamPulse,
-  weeklyProps,
-} from "@/lib/mock-data";
+import { RatsMatchdayProvider } from "@/components/rats-matchday-provider";
 
 export default function Home() {
   return (
-    <main className="min-h-screen bg-[#f5f7fb]">
-      <section className="border-b border-black/10 bg-brand-black">
-        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-          <RatsScheduleLoader
-            fallbackCurrentMatch={currentMatch}
-            fallbackNextMatch={nextMatch}
-          />
-        </div>
-      </section>
-
-      <section id="standings" className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-        <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-sm font-bold uppercase tracking-[0.18em] text-brand-blue">
-              League Table
-            </p>
-            <h1 className="mt-2 text-3xl font-black tracking-tight text-brand-black sm:text-4xl">
-              Standings
-            </h1>
+    <RatsMatchdayProvider>
+      <main className="min-h-screen bg-brand-paper">
+        <section className="retro-grid border-b-2 border-brand-black">
+          <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+            <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.28em] text-brand-blue">
+                  Club dispatch
+                </p>
+                <h1 className="mt-2 text-4xl font-bold uppercase leading-none tracking-[-0.05em] text-brand-black sm:text-6xl">
+                  Matchday <span className="text-brand-blue">info.</span>
+                </h1>
+              </div>
+              <div className="flex items-center gap-3 border-y-2 border-brand-black py-2 text-xs font-bold uppercase tracking-[0.18em]">
+                <span className="h-2.5 w-2.5 bg-brand-gold" aria-hidden="true" />
+                Fixtures · Kickoff · Table
+              </div>
+            </div>
+            <RatsScheduleLoader />
           </div>
-          <p className="max-w-xl text-sm font-medium leading-6 text-black/60">
-            Summer 2026 campaign snapshot with Bartlett FC highlighted.
-          </p>
-        </div>
-        <RatsStandingsLoader fallbackTeams={standings} />
-      </section>
+        </section>
 
-      <section className="mx-auto grid max-w-7xl gap-4 px-4 pb-12 sm:px-6 md:grid-cols-3 lg:px-8">
-        <SectionCard
-          id="weekly-props"
-          eyebrow="Weekly Props"
-          title={weeklyProps.title}
-          description={weeklyProps.description}
-          stat={weeklyProps.stat}
-        />
-        <SectionCard
-          eyebrow="Team Pulse"
-          title={teamPulse.title}
-          description={teamPulse.description}
-          stat={teamPulse.stat}
-          dark
-        />
-        <SectionCard
-          eyebrow="Team Notes"
-          title={teamNotes.title}
-          description={teamNotes.description}
-          stat={teamNotes.stat}
-        />
-      </section>
-    </main>
+        <section id="standings" className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
+          <div className="mb-6 grid gap-5 border-b-2 border-brand-black pb-5 sm:grid-cols-[1fr_auto] sm:items-end">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.28em] text-brand-blue">
+                League ledger · Current campaign
+              </p>
+              <h2 className="mt-2 text-4xl font-bold uppercase leading-none tracking-[-0.05em] text-brand-black sm:text-5xl">
+                Standings
+              </h2>
+            </div>
+            <p className="max-w-md text-sm font-semibold leading-6 text-black/60">
+              The verified campaign snapshot. Bartlett FC is marked in club blue.
+            </p>
+          </div>
+          <RatsStandingsLoader />
+        </section>
+
+        <footer className="border-t-2 border-brand-black bg-brand-blue text-white">
+          <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-5 text-xs font-bold uppercase tracking-[0.2em] sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+            <p>Bartlett Bartlett Bartlett Football Club · Matchday</p>
+            <p className="text-white/65">Blue / Since 2019</p>
+          </div>
+        </footer>
+      </main>
+    </RatsMatchdayProvider>
   );
 }

@@ -10,14 +10,21 @@ const config: Config = {
     extend: {
       colors: {
         brand: {
-          blue: "#0758d8",
-          navy: "#061a3a",
-          black: "#07090d",
-          ice: "#eef5ff",
+          blue: "#0051D3",
+          navy: "#08275B",
+          gold: "#B59410",
+          black: "#151610",
+          paper: "#F2EDDE",
+          ice: "#FBF8EF",
         },
       },
+      fontFamily: {
+        sans: ["var(--font-jura)", "ui-sans-serif", "system-ui", "sans-serif"],
+      },
       boxShadow: {
-        matchday: "0 22px 60px rgba(7, 88, 216, 0.18)",
+        matchday: "8px 8px 0 rgba(181, 148, 16, 0.95)",
+        "hard-blue": "6px 6px 0 #0051D3",
+        "hard-gold": "6px 6px 0 #B59410",
       },
     },
   },

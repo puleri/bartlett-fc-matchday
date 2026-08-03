@@ -1,61 +1,72 @@
+import type { MatchdaySourceStatus } from "@/components/rats-matchday-provider";
 import type { BartlettScheduleEvent } from "@/lib/rats-schedule";
 import { isScheduleEventPast } from "@/lib/rats-schedule";
+import type { RatsSeason } from "@/lib/rats-season";
 
 type ScheduleListProps = {
   events: BartlettScheduleEvent[];
+  season: RatsSeason;
   currentEventId?: string | null;
+  status: MatchdaySourceStatus;
   statusLabel: string;
   errorMessage?: string | null;
 };
 
 export function ScheduleList({
   events,
+  season,
   currentEventId,
+  status,
   statusLabel,
   errorMessage,
 }: ScheduleListProps) {
   return (
     <section
       id="schedule"
-      className="mt-5 overflow-hidden rounded-[8px] border border-white/10 bg-white text-brand-black shadow-sm"
+      className="mt-7 overflow-hidden border-2 border-brand-black bg-white text-brand-black shadow-hard-blue"
       aria-labelledby="schedule-heading"
     >
-      <div className="flex flex-col gap-2 border-b border-black/10 px-5 py-4 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-3 border-b-2 border-brand-black bg-brand-ice px-5 py-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-black uppercase tracking-[0.18em] text-brand-blue">
-            Bartlett Schedule
+          <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-brand-blue">
+            Fixture register · 01
           </p>
-          <h2 id="schedule-heading" className="mt-1 text-2xl font-black tracking-tight">
-            Summer 2026
+          <h2 id="schedule-heading" className="mt-1 text-2xl font-bold uppercase tracking-[-0.035em]">
+            {season.label}
           </h2>
         </div>
-        <p className="text-sm font-bold text-black/60">{statusLabel}</p>
+        <p className="border-l-4 border-brand-gold pl-3 text-xs font-bold uppercase tracking-[0.1em] text-black/55">
+          {statusLabel}
+        </p>
       </div>
 
       {errorMessage ? (
-        <p className="border-b border-amber-300 bg-amber-50 px-5 py-3 text-sm font-semibold text-amber-900">
-          Showing cached or local schedule data. Live refresh failed: {errorMessage}
+        <p className="border-b-2 border-brand-black bg-[#fff2c2] px-5 py-3 text-sm font-semibold text-brand-black">
+          {events.length > 0 ? "Showing the last saved schedule. " : "Live schedule unavailable. "}
+          {errorMessage}
         </p>
       ) : null}
 
       {events.length > 0 ? (
         <div className="overflow-x-auto">
           <table className="min-w-[760px] w-full border-collapse text-left">
-            <caption className="sr-only">Bartlett Bartlett Bartlett Summer 2026 schedule</caption>
-            <thead className="bg-brand-black text-white">
+            <caption className="sr-only">
+              Bartlett FC {season.label} schedule
+            </caption>
+            <thead className="border-b-2 border-brand-black bg-brand-blue text-white">
               <tr>
                 {["Date", "Opponent", "Home/Away", "Location", "Kit", "Status"].map((heading) => (
                   <th
                     key={heading}
                     scope="col"
-                    className="whitespace-nowrap px-4 py-3 text-xs font-black uppercase tracking-[0.12em]"
+                    className="whitespace-nowrap border-r border-white/25 px-4 py-3 text-[10px] font-bold uppercase tracking-[0.16em] last:border-r-0"
                   >
                     {heading}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-black/10">
+            <tbody className="divide-y divide-brand-black/20">
               {events.map((event) => {
                 const isCurrent = event.id === currentEventId;
                 const isPast = isScheduleEventPast(event);
@@ -66,17 +77,17 @@ export function ScheduleList({
                     key={event.id}
                     className={
                       isCurrent
-                        ? "border-l-4 border-brand-blue bg-brand-ice"
+                        ? "border-l-[6px] border-brand-gold bg-[#edf3ff]"
                         : isPast
-                          ? "border-l-4 border-transparent bg-white text-black/50"
-                          : "border-l-4 border-transparent bg-white"
+                          ? "border-l-[6px] border-transparent bg-brand-ice text-black/45"
+                          : "border-l-[6px] border-transparent bg-white"
                     }
                   >
-                    <td className="whitespace-nowrap px-4 py-4 text-sm font-black">
+                    <td className="whitespace-nowrap px-4 py-4 text-sm font-bold">
                       {event.dateTimeLabel}
                     </td>
-                    <th scope="row" className="px-4 py-4 text-sm font-black">
-                      {event.type === "bye" ? "BYE" : event.opponent}
+                    <th scope="row" className="px-4 py-4 text-sm font-bold uppercase tracking-[-0.01em]">
+                      {event.type === "bye" ? "BYE" : event.opponent || "Opponent TBD"}
                     </th>
                     <td className="px-4 py-4 text-sm font-semibold text-black/70">
                       {event.type === "bye" ? "-" : event.homeAway}
@@ -91,8 +102,8 @@ export function ScheduleList({
                       <span
                         className={
                           isCurrent
-                            ? "inline-flex rounded-sm bg-brand-blue px-2.5 py-1 text-xs font-black uppercase tracking-[0.12em] text-white"
-                            : "inline-flex rounded-sm bg-black/5 px-2.5 py-1 text-xs font-black uppercase tracking-[0.12em] text-black/60"
+                            ? "inline-flex border border-brand-black bg-brand-gold px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-brand-black"
+                            : "inline-flex border border-black/20 bg-brand-ice px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-black/60"
                         }
                       >
                         {rowStatus}
@@ -105,9 +116,62 @@ export function ScheduleList({
           </table>
         </div>
       ) : (
-        <p className="px-5 py-5 text-sm font-semibold text-black/60">Loading Bartlett schedule...</p>
+        <ScheduleEmptyState status={status} season={season} />
       )}
     </section>
+  );
+}
+
+function ScheduleEmptyState({
+  status,
+  season,
+}: {
+  status: MatchdaySourceStatus;
+  season: RatsSeason;
+}) {
+  if (status === "loading") {
+    return (
+      <div className="flex items-center gap-3 px-5 py-7 text-sm font-semibold text-black/60">
+        <span
+          aria-hidden="true"
+          className="h-4 w-4 animate-spin rounded-full border-2 border-brand-blue/25 border-t-brand-blue"
+        />
+        Checking the latest Bartlett FC schedule...
+      </div>
+    );
+  }
+
+  if (status === "error") {
+    return (
+      <div className="px-5 py-8">
+        <p className="text-base font-bold uppercase text-brand-black">Fixtures temporarily unavailable</p>
+        <p className="mt-1 max-w-2xl text-sm font-medium leading-6 text-black/60">
+          We could not verify the schedule right now. The page will check the league source again on
+          your next visit.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative overflow-hidden bg-brand-ice px-5 py-8 sm:px-7">
+      <div
+        aria-hidden="true"
+        className="absolute -right-10 -top-16 h-44 w-44 rounded-full border-[28px] border-brand-gold/15"
+      />
+      <div className="relative max-w-2xl">
+        <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-brand-blue">
+          Schedule watch
+        </p>
+        <p className="mt-2 text-xl font-bold uppercase tracking-[-0.03em] text-brand-black">
+          Waiting for {season.label} fixtures
+        </p>
+        <p className="mt-2 text-sm font-medium leading-6 text-black/65">
+          The league has not posted Bartlett FC&apos;s next schedule yet. No action is needed—this
+          matchday hub checks for new fixtures automatically.
+        </p>
+      </div>
+    </div>
   );
 }
 
